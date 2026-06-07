@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <title>박스헤드 2인용 — Flash Launcher</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <link rel="icon" href="favicon.png" type="image/png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Syne:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    window.RufflePlayer = window.RufflePlayer || {};
+    window.RufflePlayer.config = {
+      autoplay: "on",
+      unmuteOverlay: "hidden",
+      backgroundColor: "#000000",
+      letterbox: "on",
+      warnOnUnsupportedContent: false,
+      logLevel: "error"
+    };
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .diag-panel{margin-top:10px;font-size:12px;color:#8fb3d9;line-height:1.45;word-break:break-all;}
+    .diag-panel code{color:#d8ecff;}
+    .error-state{padding:28px;text-align:center;color:#fff;}
+    .error-code{font-family:monospace;color:#ff6b6b;margin-bottom:12px;font-weight:700;}
+    .retry-btn{margin-top:14px;padding:10px 18px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.08);color:#fff;border-radius:8px;cursor:pointer;}
+  </style>
+</head>
+<body>
+  <div class="scanlines" aria-hidden="true"></div>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="particles" aria-hidden="true">
+    <span></span><span></span><span></span><span></span>
+    <span></span><span></span><span></span><span></span>
+  </div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="logo-block">
+        <div class="logo-text">
+          <span class="logo-title">박스헤드</span>
+          <span class="logo-title accent">2인용</span>
+        </div>
+      </div>
+
+      <nav class="controls">
+        <p class="controls-label">CONTROLS</p>
+        <button id="btnReload" class="ctrl-btn"><span class="ctrl-icon">↺</span><span class="ctrl-text">다시 로드</span></button>
+        <button id="btnFullscreen" class="ctrl-btn"><span class="ctrl-icon">⛶</span><span class="ctrl-text">전체화면</span></button>
+        <label class="ctrl-btn file-label" for="fileInput"><span class="ctrl-icon">⊕</span><span class="ctrl-text">SWF 열기</span><input id="fileInput" type="file" accept=".swf" /></label>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div class="topbar-left"><span class="status-dot" id="statusDot"></span><span class="status-text" id="statusText">초기화 중...</span></div>
+      </div>
+
+      <div class="stage-wrap">
+        <div class="stage-corner tl"></div><div class="stage-corner tr"></div><div class="stage-corner bl"></div><div class="stage-corner br"></div>
+        <div id="stage" class="stage" aria-label="게임 무대" tabindex="0"></div>
+        <div class="drop-overlay" id="dropOverlay" aria-hidden="true"></div>
+      </div>
+
+      <div class="bottombar">
+        <details class="faq-inline" open>
+          <summary>실행 진단</summary>
+          <div class="faq-body">
+            <p>이 수정본은 깨진 한글 파일명 대신 <code>assets/game.swf</code>만 사용합니다.</p>
+            <div id="diag" class="diag-panel">진단 대기 중...</div>
+          </div>
+        </details>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const stage = document.getElementById('stage');
+    const fileInput = document.getElementById('fileInput');
+    const btnReload = document.getElementById('btnReload');
+    const btnFullscreen = document.getElementById('btnFullscreen');
+    const dropOverlay = document.getElementById('dropOverlay');
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const diag = document.getElementById('diag');
+
+    let rufflePlayer = null;
+    let currentSrc = 'assets/game.swf';
+    const FALLBACK_SRCS = ['assets/game.swf', './assets/game.swf', 'game.swf'];
+
+    function setStatus(state, msg) {
+      statusDot.className = 'status-dot ' + state;
+      statusText.textContent = msg;
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Ruffle CDN 로드 실패: ' + src));
+        document.head.appendChild(script);
+      });
+    }
+
+    async function waitForRuffle() {
+      const cdns = [
+        'https://unpkg.com/@ruffle-rs/ruffle',
+        'https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/ruffle.js'
+      ];
+
+      if (!(window.RufflePlayer && window.RufflePlayer.newest)) {
+        let lastError = null;
+        for (const cdn of cdns) {
+          try {
+            await loadScript(cdn);
+            break;
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        if (lastError && !(window.RufflePlayer && window.RufflePlayer.newest)) throw lastError;
+      }
+
+      for (let i = 0; i < 80; i += 1) {
+        if (window.RufflePlayer && window.RufflePlayer.newest) return window.RufflePlayer.newest();
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Ruffle 엔진 로드 실패: CDN 스크립트를 불러오지 못했습니다.');
+    }
+
+    async function diagnoseSwf(url) {
+      const response = await fetch(url, { cache: 'no-store' });
+      const buffer = await response.arrayBuffer();
+      const bytes = new Uint8Array(buffer.slice(0, 3));
+      const signature = String.fromCharCode(bytes[0] || 0, bytes[1] || 0, bytes[2] || 0);
+      return { ok: response.ok, status: response.status, size: buffer.byteLength, signature };
+    }
+
+    async function pickWorkingSrc() {
+      const logs = [];
+      for (const src of FALLBACK_SRCS) {
+        try {
+          const info = await diagnoseSwf(src);
+          logs.push(`${src} → HTTP ${info.status}, ${info.signature}, ${info.size.toLocaleString()} bytes`);
+          if (info.ok && (info.signature === 'CWS' || info.signature === 'FWS' || info.signature === 'ZWS')) {
+            diag.innerHTML = logs.map(x => `<div><code>${escapeHtml(x)}</code></div>`).join('');
+            return src;
+          }
+        } catch (error) {
+          logs.push(`${src} → ${String(error)}`);
+        }
+      }
+      diag.innerHTML = logs.map(x => `<div><code>${escapeHtml(x)}</code></div>`).join('');
+      throw new Error('game.swf 파일을 찾지 못했습니다. GitHub에 assets/game.swf가 올라갔는지 확인이 필요합니다.');
+    }
+
+    async function createPlayer() {
+      stage.innerHTML = '';
+      setStatus('loading', '로딩 중...');
+      try {
+        const ruffle = await waitForRuffle();
+        if (!currentSrc.startsWith('blob:')) currentSrc = await pickWorkingSrc();
+
+        rufflePlayer = ruffle.createPlayer();
+        rufflePlayer.style.width = '100%';
+        rufflePlayer.style.height = '100%';
+        rufflePlayer.style.display = 'block';
+        stage.appendChild(rufflePlayer);
+
+        await rufflePlayer.load({ url: currentSrc });
+        setStatus('ok', '실행 중');
+        stage.focus();
+      } catch (error) {
+        console.error(error);
+        setStatus('error', '로드 실패');
+        stage.innerHTML = `
+          <div class="error-state">
+            <div class="error-code">ERR_SWF_LOAD_FAILED</div>
+            <p>SWF 로드에 실패했습니다.</p>
+            <code class="error-detail">${escapeHtml(error)}</code><br/>
+            <button class="retry-btn" onclick="createPlayer()">재시도</button>
+          </div>`;
+      }
+    }
+
+    fileInput.addEventListener('change', event => {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      currentSrc = URL.createObjectURL(file);
+      diag.innerHTML = `<div><code>local file → ${escapeHtml(file.name)}, ${file.size.toLocaleString()} bytes</code></div>`;
+      createPlayer();
+    });
+
+    const stageWrap = document.querySelector('.stage-wrap');
+    stageWrap.addEventListener('dragover', event => {
+      event.preventDefault();
+      dropOverlay.classList.add('visible');
+    });
+    stageWrap.addEventListener('dragleave', event => {
+      if (!stageWrap.contains(event.relatedTarget)) dropOverlay.classList.remove('visible');
+    });
+    stageWrap.addEventListener('drop', event => {
+      event.preventDefault();
+      dropOverlay.classList.remove('visible');
+      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      if (file && file.name.toLowerCase().endsWith('.swf')) {
+        currentSrc = URL.createObjectURL(file);
+        diag.innerHTML = `<div><code>drop file → ${escapeHtml(file.name)}, ${file.size.toLocaleString()} bytes</code></div>`;
+        createPlayer();
+      }
+    });
+
+    btnReload.addEventListener('click', () => {
+      currentSrc = currentSrc.startsWith('blob:') ? currentSrc : 'assets/game.swf';
+      createPlayer();
+    });
+
+    btnFullscreen.addEventListener('click', () => {
+      if (rufflePlayer && typeof rufflePlayer.enterFullscreen === 'function') rufflePlayer.enterFullscreen();
+      else if (rufflePlayer && rufflePlayer.requestFullscreen) rufflePlayer.requestFullscreen();
+      else if (stage.requestFullscreen) stage.requestFullscreen();
+    });
+
+    stage.addEventListener('click', () => stage.focus());
+    document.addEventListener('DOMContentLoaded', createPlayer);
+  </script>
+</body>
+</html>
